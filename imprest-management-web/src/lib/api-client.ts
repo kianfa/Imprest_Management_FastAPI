@@ -15,6 +15,31 @@ export function clearStoredToken(): void {
   localStorage.removeItem(TOKEN_KEY);
 }
 
+async function throwIfResponseError(response: Response, fallbackMessage?: string): Promise<void> {
+  if (response.status === 401) {
+    clearStoredToken();
+    if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
+      window.location.href = "/login";
+    }
+    throw new Error("Session expired. Please log in again.");
+  }
+
+  if (!response.ok) {
+    let errorMessage = fallbackMessage || `Server error (${response.status})`;
+    try {
+      const errData = await response.json();
+      if (typeof errData.detail === "string") {
+        errorMessage = errData.detail;
+      } else if (Array.isArray(errData.detail) && errData.detail[0]?.msg) {
+        errorMessage = errData.detail[0].msg;
+      }
+    } catch {
+      // Non-JSON response
+    }
+    throw new Error(errorMessage);
+  }
+}
+
 export async function apiFetch<T>(
   endpoint: string,
   options: RequestInit = {}
@@ -38,28 +63,7 @@ export async function apiFetch<T>(
     headers,
   });
 
-  if (response.status === 401) {
-    clearStoredToken();
-    if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
-      window.location.href = "/login";
-    }
-    throw new Error("Session expired. Please log in again.");
-  }
-
-  if (!response.ok) {
-    let errorMessage = `Server error (${response.status})`;
-    try {
-      const errData = await response.json();
-      if (typeof errData.detail === "string") {
-        errorMessage = errData.detail;
-      } else if (Array.isArray(errData.detail) && errData.detail[0]?.msg) {
-        errorMessage = errData.detail[0].msg;
-      }
-    } catch {
-      // Non-JSON response
-    }
-    throw new Error(errorMessage);
-  }
+  await throwIfResponseError(response);
 
   if (response.status === 204) {
     return {} as T;
@@ -76,9 +80,7 @@ export async function apiDownload(endpoint: string, fallbackFilename: string): P
   }
 
   const response = await fetch(`${API_BASE_URL}${endpoint}`, { headers });
-  if (!response.ok) {
-    throw new Error("Failed to download export file");
-  }
+  await throwIfResponseError(response, "Failed to download export file");
 
   let filename = fallbackFilename;
   const disposition = response.headers.get("Content-Disposition");

@@ -56,6 +56,7 @@ export default function RecordsPage() {
   const [ticketRecord, setTicketRecord] = useState<ExpenseRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ExpenseRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [exporting, setExporting] = useState<"excel" | "pdf" | null>(null);
 
   const loadLookups = useCallback(async () => {
     try {
@@ -130,6 +131,29 @@ export default function RecordsPage() {
   const openCreateModal = () => {
     setEditingRecord(null);
     setFormOpen(true);
+  };
+
+  const handleExport = async (type: "excel" | "pdf") => {
+    setExporting(type);
+    setError("");
+    const filters = {
+      invoice_no: searchQuery || undefined,
+      project_code: projectFilter || undefined,
+      expense_center: expenseCenterFilter || undefined,
+      start_date: startDate || undefined,
+      end_date: endDate || undefined,
+    };
+    try {
+      if (type === "excel") {
+        await recordsService.exportExcel(filters);
+      } else {
+        await recordsService.exportPdf(filters);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Export failed");
+    } finally {
+      setExporting(null);
+    }
   };
 
   return (
@@ -241,20 +265,22 @@ export default function RecordsPage() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => recordsService.exportExcel({ invoice_no: searchQuery || undefined, project_code: projectFilter || undefined, expense_center: expenseCenterFilter || undefined, start_date: startDate || undefined, end_date: endDate || undefined })}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 text-sm font-medium hover:border-[var(--accent-primary)]"
+              disabled={exporting !== null}
+              onClick={() => handleExport("excel")}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 text-sm font-medium hover:border-[var(--accent-primary)] disabled:opacity-60"
             >
               <FileSpreadsheet className="h-4 w-4 text-[var(--status-success)]" />
-              <span>{t.exportExcel}</span>
+              <span>{exporting === "excel" ? t.loading : t.exportExcel}</span>
             </button>
 
             <button
               type="button"
-              onClick={() => recordsService.exportPdf({ invoice_no: searchQuery || undefined, project_code: projectFilter || undefined, expense_center: expenseCenterFilter || undefined, start_date: startDate || undefined, end_date: endDate || undefined })}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 text-sm font-medium hover:border-[var(--accent-primary)]"
+              disabled={exporting !== null}
+              onClick={() => handleExport("pdf")}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 text-sm font-medium hover:border-[var(--accent-primary)] disabled:opacity-60"
             >
               <Download className="h-4 w-4 text-[var(--accent-navy)]" />
-              <span>{t.exportPdf}</span>
+              <span>{exporting === "pdf" ? t.loading : t.exportPdf}</span>
             </button>
 
             <button
