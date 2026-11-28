@@ -12,10 +12,11 @@ from app.utils.solar_date import validate_jalali_date_str
 
 from fastapi.responses import StreamingResponse
 from app.services.excel_service import export_records_to_excel
-from app.services.pdf_services import export_records_to_pdf
 from app.utils.solar_date import get_current_jalali_date
 from datetime import datetime
 from app.schemas.record import RecordOut, RecordCreate, RecordUpdate
+from app.services.pdf_services import export_records_to_pdf, ReceiptImageFetchError
+
 router = APIRouter()
 
 
@@ -405,11 +406,17 @@ def export_expense_records_to_pdf(
 
     # 2. Build PDF in RAM
     company_title = current_user.company.name if current_user.company else "Company"
-    pdf_stream = export_records_to_pdf(
-        records=records,
-        company_name=company_title,
-        include_receipts=include_receipts
-    )
+    try:
+        pdf_stream = export_records_to_pdf(
+            records=records,
+            company_name=company_title,
+            include_receipts=include_receipts
+        )
+    except ReceiptImageFetchError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        )
 
     # 3. Stream binary PDF back to browser
     date_stamp = get_current_jalali_date().replace("/", "")

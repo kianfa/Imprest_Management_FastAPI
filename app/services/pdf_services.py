@@ -1,7 +1,7 @@
 import io
 import os
 from pathlib import Path
-from typing import List, Any
+from typing import List, Any, Optional, Dict
 import httpx
 from PIL import Image as PILImage
 
@@ -21,7 +21,106 @@ from bidi.algorithm import get_display
 
 from app.models.record import ExpenseRecord
 from app.utils.solar_date import get_current_jalali_date
+from concurrent.futures import ThreadPoolExecutor
 
+
+
+
+
+
+class ReceiptImageFetchError(Exception):
+    """Raised when a receipt image cannot be downloaded or decoded for PDF export."""
+    pass
+
+
+def _fetch_image_bytes(client: httpx.Client, url: str) -> bytes:
+    """Downloads a single image; raises ReceiptImageFetchError on failure."""
+    try:
+        resp = client.get(url)
+        resp.raise_for_status()
+        return resp.content
+    except Exception as exc:
+        raise ReceiptImageFetchError(
+            f"Failed to download receipt image ({url}): {exc}"
+        ) from exc
+
+
+def _download_images_concurrently(
+    urls: List[str],
+    max_workers: int = 4,
+) -> Dict[str, bytes]:
+    """Deduplicates URLs and downloads them in parallel using a shared HTTP pool."""
+    unique_urls = list(dict.fromkeys(urls))
+    if not unique_urls:
+        return {}
+
+    with httpx.Client(timeout=15.0) as client:
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            results = executor.map(lambda url: _fetch_image_bytes(client, url), unique_urls)
+            return dict(zip(unique_urls, results))
+
+def _append_receipt_pages(
+    story: list,
+    records: List[ExpenseRecord],
+    title_style: ParagraphStyle,
+) -> None:
+    """Downloads all receipt photos concurrently, then appends PDF pages in exact order."""
+    image_urls = [
+        img_obj.file_path
+        for r in records
+        if r.images
+        for img_obj in r.images
+        if img_obj.file_path
+    ]
+    if not image_urls:
+        return
+
+    downloaded_images = _download_images_concurrently(image_urls, max_workers=4)
+
+    max_w, max_h = 700, 450  # A4 Landscape bounding box
+
+    for r in records:
+        if not r.images:
+            continue
+
+        for img_obj in r.images:
+            raw_bytes = downloaded_images.get(img_obj.file_path)
+            if not raw_bytes:
+                raise ReceiptImageFetchError(
+                    f"Missing image data for receipt '{img_obj.file_name}' (Invoice: {r.invoice_no}). Please retry."
+                )
+
+            try:
+                img_bytes = io.BytesIO(raw_bytes)
+                with PILImage.open(img_bytes) as pil_img:
+                    w, h = pil_img.size
+                    if w == 0 or h == 0:
+                        raise ReceiptImageFetchError(
+                            f"Invalid image dimensions for receipt '{img_obj.file_name}' (Invoice: {r.invoice_no})."
+                        )
+                    aspect = h / float(w)
+
+                display_width = max_w
+                display_height = max_w * aspect
+                if display_height > max_h:
+                    display_height = max_h
+                    display_width = max_h / aspect
+
+                img_bytes.seek(0)  # Rewind stream back to byte 0 for ReportLab
+                rl_img = RLImage(img_bytes, width=display_width, height=display_height)
+                rl_img.hAlign = "CENTER"
+
+                story.append(PageBreak())
+                receipt_title = f"ضمیمه فاکتور: {r.invoice_no}   |   پروژه: {r.project_code}"
+                story.append(Paragraph(fa(receipt_title), title_style))
+                story.append(Spacer(1, 15))
+                story.append(rl_img)
+            except ReceiptImageFetchError:
+                raise
+            except Exception as exc:
+                raise ReceiptImageFetchError(
+                    f"Failed to process receipt '{img_obj.file_name}' (Invoice: {r.invoice_no}): {exc}"
+                ) from exc
 
 # ==========================================
 # 1. CROSS-PLATFORM FONT REGISTRATION
@@ -228,52 +327,7 @@ def export_records_to_pdf(
 
     # --- Receipt Images Section ---
     if include_receipts:
-        receipt_images_exist = any(r.images for r in records)
-        if receipt_images_exist:
-            client = httpx.Client(timeout=10.0)
-            try:
-                for r in records:
-                    if not r.images:
-                        continue
-
-                    for img_obj in r.images:
-                        # 1. Put EACH receipt on its OWN fresh full page!
-                        story.append(PageBreak())
-
-                        # 2. Clean header on top of the receipt
-                        receipt_title = f"ضمیمه فاکتور: {r.invoice_no}   |   پروژه: {r.project_code}"
-                        story.append(Paragraph(fa(receipt_title), title_style))
-                        story.append(Spacer(1, 15))
-
-                        try:
-                            resp = client.get(img_obj.file_path)
-                            if resp.status_code == 200:
-                                img_bytes = io.BytesIO(resp.content)
-
-                                # 3. HUGE Dimensions for A4 Landscape (Page is 842 x 595)
-                                max_w = 700  # Wide enough to fill the entire page
-                                max_h = 450  # Tall enough to fill the page without overflowing
-
-                                with PILImage.open(img_bytes) as pil_img:
-                                    w, h = pil_img.size
-                                    aspect = h / float(w)
-
-                                    display_width = max_w
-                                    display_height = max_w * aspect
-
-                                    if display_height > max_h:
-                                        display_height = max_h
-                                        display_width = max_h / aspect
-
-                                img_bytes.seek(0)
-                                rl_img = RLImage(img_bytes, width=display_width, height=display_height)
-                                rl_img.hAlign = 'CENTER'  # Center on page
-
-                                story.append(rl_img)
-                        except Exception:
-                            continue
-            finally:
-                client.close()
+        _append_receipt_pages(story, records, title_style)
 
     # Build PDF into the in-memory buffer
     doc.build(story)
