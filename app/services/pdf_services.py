@@ -1,5 +1,6 @@
 import io
 import os
+import time
 from pathlib import Path
 from typing import List, Any, Optional, Dict
 import httpx
@@ -29,17 +30,33 @@ class ReceiptImageFetchError(Exception):
     pass
 
 
-def _fetch_image_bytes(client: httpx.Client, url: str) -> bytes:
-    """Downloads a single image; raises ReceiptImageFetchError on failure."""
-    try:
-        resp = client.get(url)
-        resp.raise_for_status()
-        return resp.content
-    except Exception as exc:
-        raise ReceiptImageFetchError(
-            f"Failed to download receipt image ({url}): {exc}"
-        ) from exc
+def _is_permanent_http_error(exc: Exception) -> bool:
+    """True for 4xx errors like 404 Not Found (no point retrying)."""
+    if not isinstance(exc, httpx.HTTPStatusError):
+        return False
+    code = exc.response.status_code
+    return code < 500 and code != 429
 
+
+def _fetch_image_bytes(
+    client: httpx.Client,
+    url: str,
+    max_attempts: int = 10,
+) -> bytes:
+    """Downloads an image, retrying temporary failures up to `max_attempts` times."""
+    for attempt in range(1, max_attempts + 1):
+        try:
+            resp = client.get(url)
+            resp.raise_for_status()
+            return resp.content
+        except Exception as exc:
+            if _is_permanent_http_error(exc) or attempt == max_attempts:
+                raise ReceiptImageFetchError(
+                    f"Failed to download image after {attempt} attempt(s) ({url}): {exc}"
+                ) from exc
+            time.sleep(min(0.2 * (2 ** (attempt - 1)), 2.0))
+
+    raise ReceiptImageFetchError(f"Invalid max_attempts: {max_attempts}")
 
 def _download_images_concurrently(
     urls: List[str],
@@ -54,6 +71,7 @@ def _download_images_concurrently(
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             results = executor.map(lambda url: _fetch_image_bytes(client, url), unique_urls)
             return dict(zip(unique_urls, results))
+
 def _build_fitted_pdf_image(
     raw_bytes: bytes,
     max_w: int = 700,
