@@ -24,10 +24,6 @@ from app.utils.solar_date import get_current_jalali_date
 from concurrent.futures import ThreadPoolExecutor
 
 
-
-
-
-
 class ReceiptImageFetchError(Exception):
     """Raised when a receipt image cannot be downloaded or decoded for PDF export."""
     pass
@@ -58,6 +54,57 @@ def _download_images_concurrently(
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             results = executor.map(lambda url: _fetch_image_bytes(client, url), unique_urls)
             return dict(zip(unique_urls, results))
+def _build_fitted_pdf_image(
+    raw_bytes: bytes,
+    max_w: int = 700,
+    max_h: int = 450,
+) -> RLImage:
+    """Decodes raw image bytes and scales them proportionally to fit an A4 Landscape page."""
+    img_bytes = io.BytesIO(raw_bytes)
+    with PILImage.open(img_bytes) as pil_img:
+        w, h = pil_img.size
+        if w == 0 or h == 0:
+            raise ValueError("Image has zero width or height.")
+        aspect = h / float(w)
+
+    display_width = max_w
+    display_height = max_w * aspect
+    if display_height > max_h:
+        display_height = max_h
+        display_width = max_h / aspect
+
+    img_bytes.seek(0)  # Rewind stream back to byte 0 for ReportLab
+    rl_img = RLImage(img_bytes, width=display_width, height=display_height)
+    rl_img.hAlign = "CENTER"
+    return rl_img
+
+
+def _add_single_receipt_page(
+    story: list,
+    record: ExpenseRecord,
+    img_obj: Any,
+    raw_bytes: Optional[bytes],
+    title_style: ParagraphStyle,
+) -> None:
+    """Validates, resizes, and appends one receipt page to the PDF story."""
+    if not raw_bytes:
+        raise ReceiptImageFetchError(
+            f"Missing image data for receipt '{img_obj.file_name}' (Invoice: {record.invoice_no}). Please retry."
+        )
+
+    try:
+        rl_img = _build_fitted_pdf_image(raw_bytes)
+    except Exception as exc:
+        raise ReceiptImageFetchError(
+            f"Failed to process receipt '{img_obj.file_name}' (Invoice: {record.invoice_no}): {exc}"
+        ) from exc
+
+    story.append(PageBreak())
+    receipt_title = f"ضمیمه فاکتور: {record.invoice_no}   |   پروژه: {record.project_code}"
+    story.append(Paragraph(fa(receipt_title), title_style))
+    story.append(Spacer(1, 15))
+    story.append(rl_img)
+
 
 def _append_receipt_pages(
     story: list,
@@ -77,51 +124,10 @@ def _append_receipt_pages(
 
     downloaded_images = _download_images_concurrently(image_urls, max_workers=4)
 
-    max_w, max_h = 700, 450  # A4 Landscape bounding box
-
     for r in records:
-        if not r.images:
-            continue
-
-        for img_obj in r.images:
+        for img_obj in r.images or []:
             raw_bytes = downloaded_images.get(img_obj.file_path)
-            if not raw_bytes:
-                raise ReceiptImageFetchError(
-                    f"Missing image data for receipt '{img_obj.file_name}' (Invoice: {r.invoice_no}). Please retry."
-                )
-
-            try:
-                img_bytes = io.BytesIO(raw_bytes)
-                with PILImage.open(img_bytes) as pil_img:
-                    w, h = pil_img.size
-                    if w == 0 or h == 0:
-                        raise ReceiptImageFetchError(
-                            f"Invalid image dimensions for receipt '{img_obj.file_name}' (Invoice: {r.invoice_no})."
-                        )
-                    aspect = h / float(w)
-
-                display_width = max_w
-                display_height = max_w * aspect
-                if display_height > max_h:
-                    display_height = max_h
-                    display_width = max_h / aspect
-
-                img_bytes.seek(0)  # Rewind stream back to byte 0 for ReportLab
-                rl_img = RLImage(img_bytes, width=display_width, height=display_height)
-                rl_img.hAlign = "CENTER"
-
-                story.append(PageBreak())
-                receipt_title = f"ضمیمه فاکتور: {r.invoice_no}   |   پروژه: {r.project_code}"
-                story.append(Paragraph(fa(receipt_title), title_style))
-                story.append(Spacer(1, 15))
-                story.append(rl_img)
-            except ReceiptImageFetchError:
-                raise
-            except Exception as exc:
-                raise ReceiptImageFetchError(
-                    f"Failed to process receipt '{img_obj.file_name}' (Invoice: {r.invoice_no}): {exc}"
-                ) from exc
-
+            _add_single_receipt_page(story, r, img_obj, raw_bytes, title_style)
 # ==========================================
 # 1. CROSS-PLATFORM FONT REGISTRATION
 # ==========================================
