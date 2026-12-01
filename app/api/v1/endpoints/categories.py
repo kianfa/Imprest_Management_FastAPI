@@ -63,6 +63,7 @@ def create_category(
     new_category = Category(
         company_id=current_admin.company_id,
         code=payload.code.strip() if payload.code else None,
+        name= payload.name.strip(),
         is_active=payload.is_active,
     )
     db.add(new_category)
@@ -144,3 +145,6 @@ def delete_category(
     db.commit()
     invalidate_drop_down_options_cache("categories", current_admin.company_id)
     return {"detail": f"Category '{category.name}' deleted successfully."}
+
+
+
