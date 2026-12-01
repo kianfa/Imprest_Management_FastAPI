@@ -12,8 +12,10 @@ from app.schemas.expense_center import (
     ExpenseCenterOut,
 )
 
-router = APIRouter()
 
+from app.core.redis_client import get_cached_drop_down_options, invalidate_drop_down_options_cache
+
+router = APIRouter()
 
 
 @router.get("/", response_model=List[ExpenseCenterOut])
@@ -23,15 +25,20 @@ def get_expense_centers(
     current_user: User = Depends(deps.get_current_user),
 ):
     """
-    List all Expense Centers for the current user's company.
-    Regular users call this with `?is_active=true` to populate dropdown lists.
+    Retrieve all expense centers for the authenticated user's company, sorted by code.
+
+    Uses Redis Cache-Aside (`company:{id}:expense_centers:{true|false|all}`) with a 1-hour
+    TTL and falls back cleanly to PostgreSQL if Redis is unavailable.
+    Pass `?is_active=true` to fetch only active centers for form dropdowns.
     """
-    query = db.query(ExpenseCenter).filter(ExpenseCenter.company_id == current_user.company_id)
-
-    if is_active is not None:
-        query = query.filter(ExpenseCenter.is_active == is_active)
-
-    return query.order_by(ExpenseCenter.code.asc()).all()
+    return get_cached_drop_down_options(
+        db,
+        ExpenseCenter,
+        ExpenseCenterOut,
+        "expense_centers",
+        current_user.company_id,
+        is_active,
+    )
 @router.post("/", response_model=ExpenseCenterOut, status_code=status.HTTP_201_CREATED)
 def create_expense_center(
         payload: ExpenseCenterCreate,
@@ -63,6 +70,8 @@ def create_expense_center(
     db.add(new_expense_center)
     db.commit()
     db.refresh(new_expense_center)
+    invalidate_drop_down_options_cache("expense_centers", current_admin.company_id)
+
     return new_expense_center
 
 @router.put("/{expense_center_id}", response_model=ExpenseCenterOut)
@@ -104,6 +113,8 @@ def update_expense_center(
 
     db.commit()
     db.refresh(expense_center)
+    invalidate_drop_down_options_cache("expense_centers", current_admin.company_id)
+
     return expense_center
 
 @router.delete("/{expense_center_id}")
@@ -139,4 +150,7 @@ def delete_expense_center(
         )
     db.delete(expense_center)
     db.commit()
+
+    invalidate_drop_down_options_cache("expense_centers", current_admin.company_id)
+
     return {"detail": f"Expence center '{expense_center.name}' deleted successfully."}

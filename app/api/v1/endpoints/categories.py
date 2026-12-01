@@ -11,26 +11,33 @@ from app.schemas.category import (
     CategoryUpdate,
     CategoryOut,
 )
+
+from app.core.redis_client import get_cached_drop_down_options, invalidate_drop_down_options_cache
+
 router = APIRouter()
 
 # 1. LIST Categories (All Authenticated Users)
 @router.get("/", response_model=List[CategoryOut])
 def get_categories(
-        is_active: Optional[bool] = Query(None, description="Filter by active status (e.g. true for dropdowns)"),
-        db: Session = Depends(deps.get_db),
-        current_user: User = Depends(deps.get_current_user)
+    is_active: Optional[bool] = Query(None, description="Filter by active status (e.g. true for dropdowns)"),
+    db: Session = Depends(deps.get_db),
+    current_user: User = Depends(deps.get_current_user),
 ):
     """
-    List all categories for the current user's company.
-    Regular users call this with `?is_active=true` to populate dropdown lists.
+    Retrieve all categories for the authenticated user's company, sorted by code.
+
+    Uses Redis Cache-Aside (`company:{id}:categories:{true|false|all}`) with a 1-hour
+    TTL and falls back cleanly to PostgreSQL if Redis is unavailable.
+    Pass `?is_active=true` to fetch only active categories for form dropdowns.
     """
-    query = db.query(Category).filter(Category.company_id == current_user.company_id)
-
-    if is_active is not None:
-        query = query.filter(Category.is_active == is_active)
-
-    return query.order_by(Category.code.asc()).all()
-
+    return get_cached_drop_down_options(
+        db,
+        Category,
+        CategoryOut,
+        "categories",
+        current_user.company_id,
+        is_active,
+    )
 # 2. CREATE Category (Admin Only)
 @router.post("/", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
 def create_category(
@@ -61,6 +68,8 @@ def create_category(
     db.add(new_category)
     db.commit()
     db.refresh(new_category)
+    invalidate_drop_down_options_cache("categories", current_admin.company_id)
+
     return new_category
 
 @router.put("/{category_id}", response_model=CategoryOut)
@@ -102,6 +111,7 @@ def update_category(
 
     db.commit()
     db.refresh(Category)
+    invalidate_drop_down_options_cache("categories", current_admin.company_id)
     return Category
 
 @router.delete("/{category_id}")
@@ -132,4 +142,5 @@ def delete_category(
         )
     db.delete(category)
     db.commit()
+    invalidate_drop_down_options_cache("categories", current_admin.company_id)
     return {"detail": f"Category '{category.name}' deleted successfully."}
