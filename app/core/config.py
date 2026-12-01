@@ -16,10 +16,12 @@ class Settings(BaseSettings):
     SUPABASE_URL: str
     SUPABASE_KEY: str
     SUPABASE_BUCKET_NAME: str = "Imprest_Pics"
+    REDIS_URL: str = "redis://localhost:6379/0"
 
     class Config:
         env_file = ".env"
         case_sensitive = True
+        # Redis Cache Settings
 
 
 settings = Settings()

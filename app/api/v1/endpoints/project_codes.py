@@ -11,9 +11,21 @@ from app.schemas.project_code import (
     ProjectCodeUpdate,
     ProjectCodeOut,
 )
-
+from app.core.redis_client import cache_get, cache_set, cache_delete
 router = APIRouter()
 
+
+def _project_code_cache_key(company_id: int, is_active: Optional[bool]) -> str:
+    suffix = "all" if is_active is None else str(is_active).lower()
+    return f"company:{company_id}:project_codes:{suffix}"
+
+
+def _invalidate_project_code_cache(company_id: int) -> None:
+    cache_delete(
+        _project_code_cache_key(company_id, None),
+        _project_code_cache_key(company_id, True),
+        _project_code_cache_key(company_id, False),
+    )
 
 # 1. LIST PROJECT CODES (All Authenticated Users)
 @router.get("/", response_model=List[ProjectCodeOut])
@@ -23,15 +35,25 @@ def get_project_codes(
     current_user: User = Depends(deps.get_current_user),
 ):
     """
-    List all project codes for the current user's company.
-    Regular users call this with `?is_active=true` to populate dropdown lists.
+    Retrieve all project codes for the authenticated user's company, sorted by code.
+
+    Uses Redis Cache-Aside (`company:{id}:project_codes:{true|false|all}`) with a 1-hour
+    TTL and falls back cleanly to PostgreSQL if Redis is unavailable.
+    Pass `?is_active=true` to fetch only active codes for form dropdowns.
     """
-    query = db.query(ProjectCode).filter(ProjectCode.company_id == current_user.company_id)
+    key = _project_code_cache_key(current_user.company_id, is_active)
+    result = cache_get(key)
 
-    if is_active is not None:
-        query = query.filter(ProjectCode.is_active == is_active)
+    if result is None:
+        query = db.query(ProjectCode).filter(ProjectCode.company_id == current_user.company_id)
+        if is_active is not None:
+            query = query.filter(ProjectCode.is_active == is_active)
 
-    return query.order_by(ProjectCode.code.asc()).all()
+        rows = query.order_by(ProjectCode.code.asc()).all()
+        result = [ProjectCodeOut.model_validate(r).model_dump(mode="json") for r in rows]
+        cache_set(key, result, ttl_seconds=3600)
+
+    return result
 
 
 # 2. CREATE PROJECT CODE (Admin Only)
@@ -68,6 +90,9 @@ def create_project_code(
     db.add(new_project)
     db.commit()
     db.refresh(new_project)
+
+    _invalidate_project_code_cache(current_admin.company_id)
+
     return new_project
 
 
@@ -115,6 +140,7 @@ def update_project_code(
 
     db.commit()
     db.refresh(project)
+    _invalidate_project_code_cache(current_admin.company_id)
     return project
 
 
@@ -156,4 +182,6 @@ def delete_project_code(
 
     db.delete(project)
     db.commit()
+
+    _invalidate_project_code_cache(current_admin.company_id)
     return {"detail": f"Project code '{project.code}' deleted successfully."}
