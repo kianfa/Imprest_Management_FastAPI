@@ -7,6 +7,7 @@ from app.api.v1.endpoints import (
     categories,
     users,
     tickets,
+    exports,
 )
 
 api_router = APIRouter()
@@ -25,3 +26,5 @@ api_router.include_router(categories.router, prefix="/categories", tags=["Catego
 api_router.include_router(users.router, prefix="/users", tags=["User Management"])
 
 api_router.include_router(tickets.router, prefix="/records", tags=["Record Tickets"])
+
+api_router.include_router(exports.router, prefix="/exports", tags=["Background Exports"])
