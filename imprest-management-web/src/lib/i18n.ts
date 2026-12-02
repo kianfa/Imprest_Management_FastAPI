@@ -85,6 +85,7 @@ export const translations = {
     ticketResolved: "تیکت به عنوان رفع‌شده ثبت شد.",
     submitting: "در حال ثبت...",
     compressingImages: "در حال بهینه‌سازی تصاویر...",
+    generatingExport: "در حال آماده‌سازی فایل...",
   },
   en: {
     appName: "CashTrack",
@@ -170,5 +171,6 @@ export const translations = {
     ticketResolved: "Ticket marked as resolved.",
     submitting: "Submitting...",
     compressingImages: "Optimizing receipt photos...",
+    generatingExport: "Preparing export...",
   },
 } as const;

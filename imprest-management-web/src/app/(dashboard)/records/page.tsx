@@ -8,6 +8,7 @@ import {
   Edit3,
   FileSpreadsheet,
   FolderKanban,
+  Loader2,
   MessageSquareWarning,
   Paperclip,
   Plus,
@@ -269,8 +270,12 @@ export default function RecordsPage() {
               onClick={() => handleExport("excel")}
               className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 text-sm font-medium hover:border-[var(--accent-primary)] disabled:opacity-60"
             >
-              <FileSpreadsheet className="h-4 w-4 text-[var(--status-success)]" />
-              <span>{exporting === "excel" ? t.loading : t.exportExcel}</span>
+              {exporting === "excel" ? (
+                <Loader2 className="h-4 w-4 animate-spin text-[var(--status-success)]" />
+              ) : (
+                <FileSpreadsheet className="h-4 w-4 text-[var(--status-success)]" />
+              )}
+              <span>{exporting === "excel" ? t.generatingExport : t.exportExcel}</span>
             </button>
 
             <button
@@ -279,8 +284,12 @@ export default function RecordsPage() {
               onClick={() => handleExport("pdf")}
               className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 text-sm font-medium hover:border-[var(--accent-primary)] disabled:opacity-60"
             >
-              <Download className="h-4 w-4 text-[var(--accent-navy)]" />
-              <span>{exporting === "pdf" ? t.loading : t.exportPdf}</span>
+              {exporting === "pdf" ? (
+                <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-navy)]" />
+              ) : (
+                <Download className="h-4 w-4 text-[var(--accent-navy)]" />
+              )}
+              <span>{exporting === "pdf" ? t.generatingExport : t.exportPdf}</span>
             </button>
 
             <button
