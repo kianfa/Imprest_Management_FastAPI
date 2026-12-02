@@ -4,13 +4,13 @@ from typing import Literal, Optional
 from arq import create_pool
 from arq.connections import RedisSettings
 from arq.jobs import Job, JobStatus
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 
 from app.api import deps
 from app.core.config import settings
 from app.models.user import User
-
+from app.core.rate_limiter import limiter
 router = APIRouter()
 
 
@@ -24,7 +24,9 @@ async def _get_redis_pool():
 
 
 @router.post("/{export_type}", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("10/minute")
 async def enqueue_export(
+    request: Request,
     export_type: Literal["pdf", "excel"],
     invoice_no: Optional[str] = Query(None),
     project_code: Optional[str] = Query(None),

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
@@ -7,14 +7,17 @@ from app.core.security import verify_password, create_access_token
 from app.models.user import User
 from app.schemas.token import Token
 from app.schemas.user import UserOut
-
+from app.core.rate_limiter import limiter
 router = APIRouter()
 
 
 @router.post("/login", response_model=Token)
+@limiter.limit("5/minute")
 def login(
+    request: Request,
     db: Session = Depends(deps.get_db),
     form_data: OAuth2PasswordRequestForm = Depends()
+
 ):
     """
     OAuth2 compatible token login.
