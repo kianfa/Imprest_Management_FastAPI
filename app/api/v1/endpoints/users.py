@@ -7,7 +7,7 @@ from app.core.security import get_password_hash
 from app.models.user import User
 from app.models.record import ExpenseRecord
 from app.schemas.user import UserCreate, UserUpdate, UserOut
-
+from app.core.redis_client import cache_delete
 router = APIRouter()
 
 # 1. LIST USERS (Admin Only)
@@ -137,6 +137,7 @@ def update_company_user(
 
     db.commit()
     db.refresh(user)
+    cache_delete(f"auth:user:{user.username}")
     return user
 
 
@@ -186,4 +187,5 @@ def delete_company_user(
     # User has zero receipts -> Safe to hard delete
     db.delete(user)
     db.commit()
+    cache_delete(f"auth:user:{user.username}")
     return {"detail": f"User '{user.username}' deleted successfully."}
